@@ -193,7 +193,7 @@ const pad=n=>String(n).padStart(2,'0');
 const dkey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const today=()=>dkey(new Date());
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-const DEF={name:"بيترو فيكس",currency:'ر.ي',phone:'',low:5};
+const DEF={name:"بيترو فيكس",currency:'ر.س',phone:'',low:5};
 const S={products:{},sales:{},settings:{...DEF}};
 let db=null,mode='local',ready=false;
 const LS='oilshop-v1';
@@ -201,7 +201,7 @@ const money=n=>(Math.round((+n||0)*100)/100).toLocaleString('en-US')+' '+S.setti
 const plain=n=>(Math.round((+n||0)*100)/100).toLocaleString('en-US');
 const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),2400)};
 
-const SAMPLE=[['زيت محرك 5W-30 تخليقي','زيوت محركات','علبة 4 لتر',9500,11500,24],['زيت محرك 20W-50','زيوت محركات','علبة 4 لتر',6200,7500,40],['زيت محرك 10W-40','زيوت محركات','علبة 1 لتر',1900,2400,3],['زيت ديزل 15W-40','زيوت محركات','جالون 5 لتر',8800,10500,12],['زيت جير ATF','زيوت جير وفرامل','علبة 1 لتر',2100,2700,18],['زيت فرامل DOT4','زيوت جير وفرامل','عبوة 500 مل',1200,1600,2],['زيت دفرنس 85W-140','زيوت جير وفرامل','علبة 1 لتر',2300,3000,14],['زيت باور ستيرنج','زيوت جير وفرامل','علبة 1 لتر',1800,2400,20],['ماء رديتر (سائل تبريد)','سوائل وتبريد','جالون 4 لتر',3500,4500,16],['فلتر زيت','ملحقات','قطعة',700,1000,50]];
+const SAMPLE=[['زيت محرك 5W-30 تخليقي','زيوت محركات','علبة 4 لتر',115,145,24],['زيت محرك 20W-50','زيوت محركات','علبة 4 لتر',60,80,40],['زيت محرك 10W-40','زيوت محركات','علبة 1 لتر',18,25,3],['زيت ديزل 15W-40','زيوت محركات','جالون 5 لتر',85,110,12],['زيت جير ATF','زيوت جير وفرامل','علبة 1 لتر',22,30,18],['زيت فرامل DOT4','زيوت جير وفرامل','عبوة 500 مل',12,18,2],['زيت دفرنس 85W-140','زيوت جير وفرامل','علبة 1 لتر',20,28,14],['زيت باور ستيرنج','زيوت جير وفرامل','علبة 1 لتر',15,22,20],['ماء رديتر (سائل تبريد)','سوائل وتبريد','جالون 4 لتر',30,42,16],['فلتر زيت','ملحقات','قطعة',12,20,50]];
 function sampleData(){const o={};SAMPLE.forEach(r=>{const id=uid();o[id]={id,name:r[0],cat:r[1],unit:r[2],buy:r[3],sell:r[4],stock:r[5]}});return o}
 function loadLocal(){try{const d=JSON.parse(localStorage.getItem(LS)||'null');if(d){S.products=d.products||{};S.sales=d.sales||{};S.settings={...DEF,...d.settings};return}}catch(e){}S.products=sampleData()}
 function saveLocal(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){toast('تعذّر الحفظ على هذا الجهاز')}}
