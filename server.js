@@ -10,12 +10,12 @@ const { DatabaseSync } = require('node:sqlite');
 
 const PORT = +process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const PASSWORD = process.env.APP_PASSWORD || '';
+const ENV_PASSWORD = process.env.APP_PASSWORD || '';
 const PUBLIC = path.join(__dirname, 'public');
 const SESSION_DAYS = 30;
 
-if (PASSWORD.length < 6) {
-  console.error('ERROR: set the APP_PASSWORD environment variable (at least 6 characters).');
+if (ENV_PASSWORD && ENV_PASSWORD.length < 6) {
+  console.error('ERROR: APP_PASSWORD must be at least 6 characters (or remove it and set the password from the app).');
   process.exit(1);
 }
 
@@ -32,6 +32,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS docs_rev ON docs(rev);
   CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, created INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 `);
 
 const Q = {
@@ -49,6 +50,9 @@ const Q = {
   sessPut: db.prepare('INSERT INTO sessions (hash, created) VALUES (?, ?)'),
   sessDel: db.prepare('DELETE FROM sessions WHERE hash = ?'),
   sessGc: db.prepare('DELETE FROM sessions WHERE created < ?'),
+  sessOthers: db.prepare('DELETE FROM sessions WHERE hash != ?'),
+  metaGet: db.prepare('SELECT v FROM meta WHERE k = ?'),
+  metaPut: db.prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v'),
 };
 
 let rev = Q.maxRev.get().r;
@@ -166,7 +170,26 @@ function applyOp(op) {
 
 // ---------- Auth ----------
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
-const PASS_HASH = sha(PASSWORD);
+// كلمة المرور: من متغير APP_PASSWORD إن وُجد، وإلا تُحفظ مشفّرة (scrypt) في قاعدة البيانات عند أول فتح للتطبيق
+const storedPw = () => { const r = Q.metaGet.get('password'); return r ? r.v : null; };
+const needsSetup = () => !ENV_PASSWORD && !storedPw();
+function setPassword(pw) {
+  const salt = crypto.randomBytes(16);
+  Q.metaPut.run('password', salt.toString('hex') + ':' + crypto.scryptSync(pw, salt, 64).toString('hex'));
+}
+function checkPassword(pw) {
+  pw = String(pw || '');
+  if (ENV_PASSWORD) return crypto.timingSafeEqual(sha(pw), sha(ENV_PASSWORD));
+  const s = storedPw(); if (!s) return false;
+  const [salt, hash] = s.split(':');
+  return crypto.timingSafeEqual(crypto.scryptSync(pw, Buffer.from(salt, 'hex'), 64), Buffer.from(hash, 'hex'));
+}
+function newSession(req) {
+  const token = crypto.randomBytes(32).toString('hex');
+  Q.sessGc.run(Date.now() - SESSION_DAYS * 864e5);
+  Q.sessPut.run(sha(token).toString('hex'), Date.now());
+  return { 'Set-Cookie': `pf=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}` };
+}
 const attempts = new Map(); // ip -> {n, until}
 function cookies(req) {
   const out = {};
@@ -225,21 +248,27 @@ const server = http.createServer(async (req, res) => {
       return serveStatic(req, res, p);
     }
 
+    if (p === '/api/status') return send(res, 200, { setup: needsSetup() });
+    if (p === '/api/setup' && req.method === 'POST') {
+      const { password } = await readJson(req, 10e3);
+      if (!needsSetup()) return send(res, 409, { error: 'already set' });
+      if (String(password || '').length < 6) return send(res, 400, { error: 'password too short' });
+      setPassword(String(password));
+      console.log('Password set from the app (first run).');
+      return send(res, 200, { ok: true }, newSession(req));
+    }
     if (p === '/api/login' && req.method === 'POST') {
       const ip = ipOf(req), a = attempts.get(ip);
       if (a && a.n >= 10 && a.until > Date.now()) return send(res, 429, { error: 'too many attempts' });
       const { password } = await readJson(req, 10e3);
-      if (!crypto.timingSafeEqual(sha(password || ''), PASS_HASH)) {
+      if (needsSetup()) return send(res, 409, { error: 'setup required' });
+      if (!checkPassword(password)) {
         const cur = a && a.until > Date.now() ? a : { n: 0, until: Date.now() + 15 * 60e3 };
         cur.n++; attempts.set(ip, cur);
         return send(res, 401, { error: 'wrong password' });
       }
       attempts.delete(ip);
-      const token = crypto.randomBytes(32).toString('hex');
-      Q.sessGc.run(Date.now() - SESSION_DAYS * 864e5);
-      Q.sessPut.run(sha(token).toString('hex'), Date.now());
-      return send(res, 200, { ok: true }, { 'Set-Cookie':
-        `pf=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}` });
+      return send(res, 200, { ok: true }, newSession(req));
     }
 
     const sess = sessionOf(req);
@@ -249,7 +278,15 @@ const server = http.createServer(async (req, res) => {
       Q.sessDel.run(sess);
       return send(res, 200, { ok: true }, { 'Set-Cookie': 'pf=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
     }
-    if (p === '/api/me') return send(res, 200, { ok: true });
+    if (p === '/api/me') return send(res, 200, { ok: true, envPassword: !!ENV_PASSWORD });
+    if (p === '/api/password' && req.method === 'POST') {
+      if (ENV_PASSWORD) return send(res, 400, { error: 'managed by APP_PASSWORD' });
+      const { current, next } = await readJson(req, 10e3);
+      if (!checkPassword(current)) return send(res, 403, { error: 'wrong password' });
+      if (String(next || '').length < 6) return send(res, 400, { error: 'password too short' });
+      setPassword(String(next)); Q.sessOthers.run(sess);
+      return send(res, 200, { ok: true });
+    }
     if (p === '/api/data' && req.method === 'GET') {
       const since = Math.max(0, parseInt(url.searchParams.get('since') || '0', 10) || 0);
       const rows = Q.since.all(since);

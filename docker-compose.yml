@@ -1,0 +1,22 @@
+# Coolify: اختر Build Pack = Docker Compose. لا حاجة لأي إعداد يدوي:
+# - Coolify يولّد رابطاً ويوجّهه للمنفذ 3000 تلقائياً (SERVICE_FQDN_PETROFIX_3000)
+# - مجلد البيانات /data محفوظ في Volume دائم لا يُمسح عند إعادة النشر
+# - كلمة المرور تُختار من داخل التطبيق عند أول فتح
+services:
+  petrofix:
+    build: .
+    restart: unless-stopped
+    environment:
+      - SERVICE_FQDN_PETROFIX_3000
+      - DATA_DIR=/data
+    volumes:
+      - petrofix-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  petrofix-data:

@@ -65,8 +65,10 @@ section[hidden]{display:none}
 <div class="toast" id="toast" role="status"></div>
 <div class="ov" id="login" hidden style="background:var(--petbg)"><form class="md" id="lf" style="width:min(380px,100%);text-align:center">
  <svg width="56" height="62" viewBox="0 0 40 44" aria-hidden="true"><rect x="13" y="2" width="10" height="7" rx="2" fill="#f0b429"/><path d="M6 12h24l4 6v22a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V15a3 3 0 0 1 3-3z" fill="#f0b429"/><path d="M8 24h20v10H8z" fill="#0b4f4a" opacity=".85"/><path d="M18 26c-3 4-3 6 0 6s3-2 0-6z" fill="#f0b429"/></svg>
- <h3 style="margin:8px 0 14px">بيترو فيكس</h3>
- <label for="lpw" style="text-align:start">كلمة المرور</label><input id="lpw" type="password" autocomplete="current-password" required>
+ <h3 style="margin:8px 0 6px">بيترو فيكس</h3>
+ <p class="mute" id="lhint" style="margin:0 0 12px;font-size:14px"></p>
+ <label for="lpw" style="text-align:start">كلمة المرور</label><input id="lpw" type="password" autocomplete="current-password" required minlength="6">
+ <div id="l2wrap" hidden style="margin-top:8px"><label for="lpw2" style="text-align:start">أعد كتابة كلمة المرور</label><input id="lpw2" type="password" autocomplete="new-password"></div>
  <button class="pri" id="lbtn" style="width:100%;margin-top:12px">دخول</button><p class="dang" id="lerr" style="min-height:1.5em;margin:8px 0 0"></p>
 </form></div>
 <main>
@@ -177,6 +179,13 @@ td button{min-height:36px;padding:0 10px}
    <p class="mute" id="modeNote" style="font-size:13px"></p>
    <button id="logout" style="width:100%">تسجيل الخروج من هذا الجهاز</button>
   </div>
+  <form class="box" id="pwForm">
+   <h3>تغيير كلمة المرور</h3>
+   <label for="pwOld">كلمة المرور الحالية</label><input id="pwOld" type="password" autocomplete="current-password" required>
+   <label for="pwNew" style="margin-top:8px">كلمة المرور الجديدة (6 أحرف على الأقل)</label><input id="pwNew" type="password" autocomplete="new-password" required minlength="6">
+   <button class="pri" style="margin-top:12px;width:100%">تغيير</button>
+   <p class="mute" id="pwMsg" style="font-size:13px;min-height:1.4em"></p>
+  </form>
  </div>
 </section>
 </main>
@@ -391,11 +400,23 @@ function render(){
  if(v!=='pos')renderCart();
 }
 addEventListener('hashchange',render);
-function showLogin(){authed=false;setSync('يلزم تسجيل الدخول');$('#login').hidden=false;$('#lpw').focus()}
-$('#lf').onsubmit=async e=>{e.preventDefault();const b=$('#lbtn');b.disabled=true;$('#lerr').textContent='';
- try{await api('POST','/api/login',{password:$('#lpw').value});$('#lpw').value='';$('#login').hidden=true;authed=true;flush()}
- catch(x){$('#lerr').textContent=x.status===401?'كلمة المرور غير صحيحة':x.status===429?'محاولات كثيرة، انتظر ربع ساعة':'تعذّر الاتصال بالخادم'}
+let setupMode=false;
+async function showLogin(){authed=false;setSync('يلزم تسجيل الدخول');
+ try{setupMode=(await api('GET','/api/status')).setup}catch(e){setupMode=false}
+ $('#lhint').textContent=setupMode?'أول تشغيل: اختر كلمة مرور للمحل (6 أحرف على الأقل). ستُطلب عند الدخول من أي جهاز.':'';
+ $('#l2wrap').hidden=!setupMode;$('#lpw').autocomplete=setupMode?'new-password':'current-password';
+ $('#lbtn').textContent=setupMode?'حفظ كلمة المرور والدخول':'دخول';
+ $('#login').hidden=false;$('#lpw').focus()}
+$('#lf').onsubmit=async e=>{e.preventDefault();const b=$('#lbtn');$('#lerr').textContent='';
+ if(setupMode&&$('#lpw').value!==$('#lpw2').value){$('#lerr').textContent='كلمتا المرور غير متطابقتين';return}
+ b.disabled=true;
+ try{await api('POST',setupMode?'/api/setup':'/api/login',{password:$('#lpw').value});$('#lpw').value='';$('#lpw2').value='';$('#login').hidden=true;authed=true;flush()}
+ catch(x){if(x.status===409){showLogin();$('#lerr').textContent=setupMode?'':'تم تعيين كلمة المرور مسبقاً، ادخل بها';}
+  else $('#lerr').textContent=x.status===401?'كلمة المرور غير صحيحة':x.status===429?'محاولات كثيرة، انتظر ربع ساعة':x.status===400?'كلمة المرور قصيرة (6 أحرف على الأقل)':'تعذّر الاتصال بالخادم'}
  finally{b.disabled=false}};
+$('#pwForm').onsubmit=async e=>{e.preventDefault();const m=$('#pwMsg');
+ try{await api('POST','/api/password',{current:$('#pwOld').value,next:$('#pwNew').value});$('#pwOld').value='';$('#pwNew').value='';m.textContent='تم تغيير كلمة المرور. الأجهزة الأخرى ستحتاج الدخول بالكلمة الجديدة.'}
+ catch(x){m.textContent=x.status===403?'كلمة المرور الحالية غير صحيحة':x.status===400?(x.message.includes('APP_PASSWORD')?'كلمة المرور محددة من إعدادات الخادم (APP_PASSWORD)':'الجديدة قصيرة (6 أحرف على الأقل)'):'تعذّر الاتصال بالخادم'}};
 $('#logout').onclick=async()=>{if(queue.length&&!$('#logout').dataset.ok){$('#logout').dataset.ok=1;$('#logout').textContent=`توجد ${queue.length} عملية لم تُرفع بعد — اضغط مرة أخرى للخروج وفقدانها`;return}
  try{await api('POST','/api/logout',{})}catch(e){}try{localStorage.removeItem(LS)}catch(e){}location.reload()};
 const hadCache=loadCache();if(hadCache)ready=true;
